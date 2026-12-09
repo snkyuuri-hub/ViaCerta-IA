@@ -1,245 +1,831 @@
-import re
+
 import streamlit as st
 from answer import perguntar
 from quiz import gerar_questao
 
-st.set_page_config(page_title="ViaCerta IA", page_icon="🚦", layout="centered")
+st.set_page_config(
+    page_title="ViaCerta IA",
+    page_icon="🚦",
+    layout="wide"
+)
 
-# --- Estilo customizado -----------------------------------------------
-# Paleta inspirada no semáforo, mas usada com moderação: azul como cor
-# principal (transmite "oficial"/confiável) e vermelho/amarelo/verde
-# reservados só para indicar a gravidade da infração, que é uma
-# informação de verdade do CTB — não é só decoração.
+# ESTADO DA SESSAO
+
+if "historico" not in st.session_state:
+    st.session_state["historico"] = []
+
+if "monitoramento" not in st.session_state:
+    st.session_state["monitoramento"] = []
+
+if "acertos" not in st.session_state:
+    st.session_state["acertos"] = 0
+    st.session_state["tentativas"] = 0
+    st.session_state["questao_num"] = 0
+
+
+# ESTILIZACAO
+
 st.markdown(
     """
     <style>
     @import url('https://fonts.googleapis.com/css2?family=Poppins:wght@500;600;700&display=swap');
 
-    h1, h2, h3 { font-family: 'Poppins', sans-serif; }
-
-    .fonte-card {
-        border-left: 5px solid #1565C0;
-        background-color: #F4F6F8;
-        padding: 0.9rem 1.1rem;
-        border-radius: 8px;
-        margin-top: 0.5rem;
+    h1, h2, h3 {
+        font-family: 'Poppins', sans-serif;
     }
+
     .badge {
         display: inline-block;
-        padding: 0.15rem 0.7rem;
+        padding: 0.25rem 0.8rem;
         border-radius: 999px;
-        font-size: 0.78rem;
+        font-size: 0.85rem;
         font-weight: 600;
         color: white;
-        margin-bottom: 0.4rem;
+        margin-bottom: 0.5rem;
     }
-    .badge-leve { background-color: #2E7D32; }       /* verde */
-    .badge-media { background-color: #F9A825; }       /* amarelo/âmbar */
-    .badge-grave { background-color: #EF6C00; }        /* laranja */
-    .badge-gravissima { background-color: #C62828; }   /* vermelho */
-    .badge-indefinida { background-color: #616161; }   /* cinza */
+
+    .badge-leve { background-color: #2E7D32; }
+    .badge-media { background-color: #A66B00; }
+    .badge-grave { background-color: #EF6C00; }
+    .badge-gravissima { background-color: #C62828; }
+    .badge-indefinida { background-color: #616161; }
     </style>
     """,
-    unsafe_allow_html=True,
+    unsafe_allow_html=True
 )
 
 
-def badge_gravidade(texto: str) -> str:
-    """
-    Lê o trecho do artigo e devolve um badge HTML colorido com a
-    gravidade da infração (leve/média/grave/gravíssima), do jeito que
-    o próprio CTB classifica. É uma leitura simples de texto, não uma
-    nova informação — só deixa a gravidade mais visível de primeira.
-    """
-    texto_lower = (texto or "").lower()
-    if "gravíssima" in texto_lower:
-        return '<span class="badge badge-gravissima">⛔ Infração gravíssima</span>'
-    if "grave" in texto_lower:
-        return '<span class="badge badge-grave">⚠️ Infração grave</span>'
-    if "média" in texto_lower or "media" in texto_lower:
-        return '<span class="badge badge-media">🟡 Infração média</span>'
-    if "leve" in texto_lower:
-        return '<span class="badge badge-leve">🟢 Infração leve</span>'
-    return '<span class="badge badge-indefinida">Gravidade não especificada</span>'
+# CLASSIFICACAO DA GRAVIDADE
+
+def badge_gravidade(gravidade):
+
+    gravidade = str(gravidade or "").lower().strip()
+
+    classificacoes = {
+        "leve": (
+            "badge-leve",
+            "🟢 Infração leve"
+        ),
+        "média": (
+            "badge-media",
+            "🟡 Infração média"
+        ),
+        "grave": (
+            "badge-grave",
+            "⚠️ Infração grave"
+        ),
+        "gravíssima": (
+            "badge-gravissima",
+            "⛔ Infração gravíssima"
+        )
+    }
+
+    if gravidade not in classificacoes:
+        return ""
+
+    classe, texto = classificacoes[gravidade]
+
+    return (
+        f'<span class="badge {classe}">'
+        f'{texto}</span>'
+    )
 
 
-# --- Cabeçalho ----------------------------------------------------------
-col_logo, col_titulo = st.columns([1, 6])
+# EXIBICAO DAS RESPOSTAS
+
+def exibir_resposta(resultado):
+
+    if resultado.get("erro"):
+
+        st.error(resultado["erro"])
+
+        if resultado.get("resposta_bruta"):
+            st.code(resultado["resposta_bruta"])
+
+        return
+
+    if resultado.get("resposta") == "não encontrado":
+
+        st.warning(resultado.get("explicacao"))
+        return
+
+    badge = badge_gravidade(
+        resultado.get("gravidade")
+    )
+
+    if badge:
+        st.markdown(
+            badge,
+            unsafe_allow_html=True
+        )
+
+    st.markdown(
+        f"**{resultado.get('resposta', '')}**"
+    )
+
+    st.write(
+        resultado.get("explicacao", "")
+    )
+
+    fontes = resultado.get("fontes") or []
+
+    if not fontes and resultado.get("artigo"):
+
+        fontes = [{
+            "documento": resultado.get("documento"),
+            "artigo": resultado.get("artigo"),
+            "trecho": resultado.get("trecho")
+        }]
+
+    if fontes:
+
+        with st.expander(
+            f"📄 Fontes legislativas ({len(fontes)})"
+        ):
+
+            for indice, fonte in enumerate(
+                fontes,
+                start=1
+            ):
+
+                with st.container(border=True):
+
+                    st.markdown(
+                        f"**Fonte {indice} — "
+                        f"{fonte.get('artigo', '')}**"
+                    )
+
+                    st.caption(
+                        fonte.get("documento", "")
+                    )
+
+                    if fonte.get("tema"):
+
+                        st.caption(fonte["tema"])
+
+                    st.text(
+                        fonte.get("trecho", "")
+                    )
+
+                    if fonte.get("fonte"):
+
+                        st.link_button(
+                            "Consultar legislação oficial",
+                            fonte["fonte"]
+                        )
+
+
+# FORMATACAO DOS INDICADORES
+
+def formatar_numero(numero):
+
+    return f"{numero:,}".replace(",", ".")
+
+
+def formatar_decimal(numero):
+
+    return f"{numero:.2f}".replace(".", ",")
+
+
+# CABECALHO
+
+col_logo, col_titulo = st.columns([1, 10])
+
 with col_logo:
-    st.markdown("<div style='font-size:3rem;'>🚦</div>", unsafe_allow_html=True)
+
+    st.markdown(
+        "<div style='font-size:3rem;'>🚦</div>",
+        unsafe_allow_html=True
+    )
+
 with col_titulo:
+
     st.title("ViaCerta IA")
+
     st.caption(
-        "Assistente educacional sobre regras de trânsito brasileiras — "
-        "sempre citando a fonte oficial."
+        "Assistente inteligente de educação "
+        "e legislação de trânsito."
     )
 
 st.info(
-    "📚 Finalidade educacional. Não substitui os órgãos oficiais de trânsito "
-    "(DETRAN, CONTRAN).",
-    icon="ℹ️",
+    "Finalidade educacional. Não substitui "
+    "os órgãos oficiais de trânsito.",
+    icon="ℹ️"
 )
 
-# --- Barra lateral --------------------------------------------------------
+
+# BARRA LATERAL
+
 with st.sidebar:
+
     st.header("🚦 ViaCerta IA")
-    st.caption("Equipe: Paul, Yuri")
+
     st.markdown("---")
-    st.markdown(
-        "**Como funciona:**\n"
-        "1. Sua pergunta é buscada nos documentos oficiais (RAG)\n"
-        "2. A IA usa *function calling* para consultar os trechos certos\n"
-        "3. A resposta final vem estruturada, sempre citando artigo e fonte"
+
+    st.markdown("### Base de conhecimento")
+
+    st.metric(
+        "Registros legislativos indexados",
+        391
     )
-    st.markdown("---")
-    st.markdown("**Base de conhecimento:**")
-    st.caption("CTB (Lei 9.503/1997) + Resoluções do CONTRAN")
-    st.markdown("---")
-    st.caption("Powered by OpenAI GPT-5.6 Luna · ChromaDB · Streamlit")
 
-# --- Abas -----------------------------------------------------------------
-aba_duvida, aba_questao = st.tabs(["💬 Tirar dúvida", "📝 Questão de estudo"])
+    st.caption(
+        "Código de Trânsito Brasileiro — "
+        "Lei nº 9.503/1997"
+    )
 
-# --- Aba 1: tirar dúvida (estilo chat) ------------------------------------
-with aba_duvida:
-    if "historico" not in st.session_state:
+    st.markdown("---")
+
+    st.markdown("### Como funciona")
+
+    st.markdown(
+        "1. Interpretação da pergunta\n"
+        "2. Recuperação de artigos relevantes\n"
+        "3. Consultas complementares\n"
+        "4. Validação das referências\n"
+        "5. Geração da resposta fundamentada"
+    )
+
+    st.markdown("---")
+
+    st.markdown("### Memória contextual")
+
+    st.success("Memória ativa")
+
+    st.caption(
+        "Capacidade: últimas 5 interações da conversa."
+    )
+
+    st.markdown("---")
+
+    st.markdown("### Tecnologias")
+
+    st.markdown(
+        "- Google Gemini 3.5 Flash Lite\n"
+        "- Python\n"
+        "- Streamlit\n"
+        "- ChromaDB\n"
+        "- TF-IDF\n"
+        "- RAG\n"
+        "- Function Calling\n"
+        "- Short-Term Memory\n"
+        "- AI Observability"
+    )
+
+    st.markdown("---")
+
+    st.link_button(
+        "Consultar CTB oficial",
+        "https://www.planalto.gov.br/ccivil_03/leis/l9503compilado.htm"
+    )
+
+    if st.button(
+        "Limpar histórico",
+        use_container_width=True
+    ):
+
         st.session_state["historico"] = []
 
-    for pergunta_hist, resultado_hist in st.session_state["historico"]:
-        with st.chat_message("user"):
-            st.write(pergunta_hist)
-        with st.chat_message("assistant", avatar="🚦"):
-            if resultado_hist.get("erro"):
-                st.error(resultado_hist["erro"])
-            elif resultado_hist.get("resposta") == "não encontrado":
-                st.warning(resultado_hist.get("explicacao"))
-            else:
-                st.markdown(badge_gravidade(resultado_hist.get("trecho")), unsafe_allow_html=True)
-                st.markdown(f"**{resultado_hist.get('resposta')}**")
-                st.write(resultado_hist.get("explicacao"))
-                with st.expander("📄 Ver fonte utilizada"):
-                    st.markdown(
-                        f"<div class='fonte-card'>"
-                        f"<b>Documento:</b> {resultado_hist.get('documento')}<br>"
-                        f"<b>Artigo:</b> {resultado_hist.get('artigo')}<br><br>"
-                        f"{resultado_hist.get('trecho')}"
-                        f"</div>",
-                        unsafe_allow_html=True,
-                    )
+        st.session_state.pop(
+            "pergunta_sugerida",
+            None
+        )
 
-    pergunta = st.chat_input("Pergunte sobre uma regra de trânsito...")
+        st.rerun()
+
+
+# ABAS PRINCIPAIS
+
+aba_duvida, aba_questao, aba_monitoramento = st.tabs([
+    "💬 Tirar dúvida",
+    "📝 Questão de estudo",
+    "📊 Monitoramento"
+])
+
+
+# ABA DE PERGUNTAS
+
+with aba_duvida:
+
+    for pergunta_hist, resultado_hist in (
+        st.session_state["historico"]
+    ):
+
+        with st.chat_message("user"):
+
+            st.write(pergunta_hist)
+
+        with st.chat_message(
+            "assistant",
+            avatar="🚦"
+        ):
+
+            exibir_resposta(resultado_hist)
+
+    if not st.session_state["historico"]:
+
+        st.caption("Experimente perguntar:")
+
+        exemplos = [
+            "É obrigatório usar cinto de segurança?",
+            "Posso estacionar perto de uma esquina?",
+            "Qual a penalidade por dirigir bêbado?"
+        ]
+
+        colunas = st.columns(3)
+
+        for indice, exemplo in enumerate(exemplos):
+
+            with colunas[indice]:
+
+                if st.button(
+                    exemplo,
+                    key=f"exemplo_{indice}",
+                    use_container_width=True
+                ):
+
+                    st.session_state[
+                        "pergunta_sugerida"
+                    ] = exemplo
+
+    pergunta = st.chat_input(
+        "Pergunte sobre uma regra de trânsito..."
+    )
+
+    pergunta_sugerida = st.session_state.pop(
+        "pergunta_sugerida",
+        None
+    )
+
+    pergunta = pergunta or pergunta_sugerida
 
     if pergunta:
+
         with st.chat_message("user"):
+
             st.write(pergunta)
 
-        with st.chat_message("assistant", avatar="🚦"):
-            with st.spinner("Buscando nos documentos e gerando a resposta..."):
-                try:
-                    resultado = perguntar(pergunta)
-                except Exception as e:
-                    resultado = {"erro": f"Erro ao consultar a IA: {e}"}
+        with st.chat_message(
+            "assistant",
+            avatar="🚦"
+        ):
 
-            if resultado.get("erro"):
-                st.error(resultado["erro"])
-                if resultado.get("resposta_bruta"):
-                    st.code(resultado["resposta_bruta"])
-            elif resultado.get("resposta") == "não encontrado":
-                st.warning(resultado.get("explicacao"))
-            else:
-                st.markdown(badge_gravidade(resultado.get("trecho")), unsafe_allow_html=True)
-                st.markdown(f"**{resultado.get('resposta')}**")
-                st.write(resultado.get("explicacao"))
-                with st.expander("📄 Ver fonte utilizada"):
-                    st.markdown(
-                        f"<div class='fonte-card'>"
-                        f"<b>Documento:</b> {resultado.get('documento')}<br>"
-                        f"<b>Artigo:</b> {resultado.get('artigo')}<br><br>"
-                        f"{resultado.get('trecho')}"
-                        f"</div>",
-                        unsafe_allow_html=True,
+            with st.spinner(
+                "Consultando a legislação..."
+            ):
+
+                try:
+
+                    resultado = perguntar(
+                        pergunta,
+                        st.session_state["historico"]
                     )
 
-        st.session_state["historico"].append((pergunta, resultado))
+                except Exception as e:
 
-    exemplos = [
-        "Posso estacionar perto de uma esquina?",
-        "Qual a penalidade por dirigir bêbado?",
-        "É obrigatório usar cinto de segurança?",
-    ]
-    if not st.session_state["historico"]:
-        st.caption("Experimente perguntar:")
-        cols = st.columns(len(exemplos))
-        for col, ex in zip(cols, exemplos):
-            col.button(ex, use_container_width=True, disabled=True, help="Digite no campo abaixo ⬇️")
+                    resultado = {
+                        "erro": f"Erro ao consultar a IA: {e}"
+                    }
 
-# --- Aba 2: questão de estudo (com placar) --------------------------------
+            exibir_resposta(resultado)
+
+        st.session_state["historico"].append(
+            (pergunta, resultado)
+        )
+
+        # ARMAZENAMENTO DAS METRICAS
+
+        metricas = resultado.get("monitoramento")
+
+        if metricas:
+
+            registro = dict(metricas)
+
+            registro["pergunta"] = pergunta
+
+            st.session_state["monitoramento"].append(
+                registro
+            )
+
+
+# ABA DE QUESTOES
+
 with aba_questao:
-    if "acertos" not in st.session_state:
-        st.session_state["acertos"] = 0
-        st.session_state["tentativas"] = 0
-        st.session_state["questao_num"] = 0
 
-    col_placar1, col_placar2 = st.columns(2)
-    col_placar1.metric("✅ Acertos", st.session_state["acertos"])
-    col_placar2.metric("📋 Tentativas", st.session_state["tentativas"])
+    col1, col2, col3 = st.columns(3)
+
+    acertos = st.session_state["acertos"]
+    tentativas = st.session_state["tentativas"]
+
+    aproveitamento = (
+        acertos / tentativas * 100
+        if tentativas else 0
+    )
+
+    col1.metric("Acertos", acertos)
+
+    col2.metric("Tentativas", tentativas)
+
+    col3.metric(
+        "Aproveitamento",
+        f"{aproveitamento:.0f}%"
+    )
 
     st.markdown("---")
 
     tema = st.text_input(
         "Tema (opcional):",
-        placeholder="ex: estacionamento, velocidade, álcool — deixe em branco para sortear",
-        key="tema_questao",
+        placeholder=(
+            "Ex: estacionamento, velocidade, álcool"
+        ),
+        key="tema_questao"
     )
 
-    if st.button("🎲 Gerar questão", type="primary"):
+    if st.button(
+        "🎲 Gerar questão",
+        type="primary"
+    ):
+
         with st.spinner("Gerando questão..."):
+
             try:
-                st.session_state["questao"] = gerar_questao(tema if tema.strip() else None)
+
+                st.session_state["questao"] = gerar_questao(
+                    tema.strip() or None
+                )
+
                 st.session_state["questao_num"] += 1
                 st.session_state["respondida"] = False
+
             except Exception as e:
-                st.error(f"Erro ao gerar questão: {e}")
+
+                st.error(
+                    f"Erro ao gerar questão: {e}"
+                )
+
                 st.session_state["questao"] = None
 
     questao = st.session_state.get("questao")
 
     if questao:
+
         if questao.get("erro"):
+
             st.error(questao["erro"])
+
         else:
+
             with st.container(border=True):
-                st.markdown(f"**{questao['pergunta']}**")
+
+                st.markdown(
+                    f"**{questao['pergunta']}**"
+                )
 
                 escolha = st.radio(
                     "Escolha uma alternativa:",
-                    options=list(questao["alternativas"].keys()),
-                    format_func=lambda k: f"{k}) {questao['alternativas'][k]}",
+                    options=list(
+                        questao["alternativas"].keys()
+                    ),
+                    format_func=lambda k: (
+                        f"{k}) "
+                        f"{questao['alternativas'][k]}"
+                    ),
                     index=None,
-                    # a key muda a cada questão nova, pra garantir que o
-                    # radio "esqueça" a seleção anterior
-                    key=f"escolha_{st.session_state['questao_num']}",
+                    disabled=st.session_state.get(
+                        "respondida",
+                        False
+                    ),
+                    key=(
+                        f"escolha_"
+                        f"{st.session_state['questao_num']}"
+                    )
                 )
 
-                if st.button("Confirmar resposta"):
+                if st.button(
+                    "Confirmar resposta",
+                    disabled=st.session_state.get(
+                        "respondida",
+                        False
+                    )
+                ):
+
                     if escolha is None:
-                        st.warning("Escolha uma alternativa primeiro.")
+
+                        st.warning(
+                            "Escolha uma alternativa."
+                        )
+
                     else:
-                        if not st.session_state.get("respondida"):
-                            st.session_state["tentativas"] += 1
-                            if escolha == questao["resposta_correta"]:
-                                st.session_state["acertos"] += 1
-                            st.session_state["respondida"] = True
+
+                        st.session_state["tentativas"] += 1
+
+                        st.session_state[
+                            "ultima_escolha"
+                        ] = escolha
 
                         if escolha == questao["resposta_correta"]:
-                            st.success("✅ Certo!")
-                        else:
-                            st.error(
-                                f"❌ Errado. A resposta certa é a "
-                                f"**{questao['resposta_correta']}**."
-                            )
 
-                        st.write(questao["explicacao"])
-                        st.caption(
-                            f"📄 Fonte: {questao.get('documento')} — {questao.get('artigo')}"
+                            st.session_state["acertos"] += 1
+
+                        st.session_state[
+                            "respondida"
+                        ] = True
+
+                        st.rerun()
+
+                if st.session_state.get("respondida"):
+
+                    if (
+                        st.session_state.get("ultima_escolha")
+                        == questao["resposta_correta"]
+                    ):
+
+                        st.success("✅ Resposta correta!")
+
+                    else:
+
+                        st.error(
+                            "Resposta incorreta. "
+                            "A alternativa correta é "
+                            f"{questao['resposta_correta']}."
                         )
+
+                    st.write(
+                        questao.get("explicacao", "")
+                    )
+
+                    st.caption(
+                        f"📄 Fonte: "
+                        f"{questao.get('documento')} — "
+                        f"{questao.get('artigo')}"
+                    )
+
+
+# ABA DE MONITORAMENTO
+
+with aba_monitoramento:
+
+    st.subheader("Monitoramento da inteligência artificial")
+
+    st.caption(
+        "Indicadores de consumo, desempenho "
+        "e funcionamento do ViaCerta IA."
+    )
+
+    registros = st.session_state["monitoramento"]
+
+    total_consultas = len(registros)
+
+    if not registros:
+
+        st.info(
+            "Realize uma consulta na aba Tirar dúvida "
+            "para visualizar os indicadores."
+        )
+
+    else:
+
+        # CALCULO DOS INDICADORES
+
+        tokens_entrada = sum(
+            r.get("tokens_entrada", 0)
+            for r in registros
+        )
+
+        tokens_saida = sum(
+            r.get("tokens_saida", 0)
+            for r in registros
+        )
+
+        tokens_total = sum(
+            r.get("tokens_total", 0)
+            for r in registros
+        )
+
+        chamadas_api = sum(
+            r.get("chamadas_api", 0)
+            for r in registros
+        )
+
+        chamadas_ferramentas = sum(
+            r.get("chamadas_ferramentas", 0)
+            for r in registros
+        )
+
+        buscas_complementares = sum(
+            r.get("buscas_complementares", 0)
+            for r in registros
+        )
+
+        tempo_medio = sum(
+            r.get("tempo_resposta", 0)
+            for r in registros
+        ) / total_consultas
+
+        sucessos = sum(
+            r.get("status") == "sucesso"
+            for r in registros
+        )
+
+        erros = sum(
+            r.get("status") == "erro"
+            for r in registros
+        )
+
+        sem_fundamentacao = sum(
+            r.get("status") == "sem fundamentação"
+            for r in registros
+        )
+
+        taxa_sucesso = (
+            sucessos / total_consultas * 100
+        )
+
+        # INDICADORES PRINCIPAIS
+
+        st.markdown("### Visão geral")
+
+        col1, col2, col3, col4 = st.columns(4)
+
+        col1.metric(
+            "Consultas realizadas",
+            total_consultas
+        )
+
+        col2.metric(
+            "Tokens registrados",
+            formatar_numero(tokens_total)
+        )
+
+        col3.metric(
+            "Tempo médio",
+            f"{formatar_decimal(tempo_medio)} s"
+        )
+
+        col4.metric(
+            "Sucesso operacional",
+            f"{taxa_sucesso:.1f}%"
+        )
+
+        st.markdown("---")
+
+        # CONSUMO DE TOKENS
+
+        st.markdown("### Consumo de tokens")
+
+        col1, col2, col3 = st.columns(3)
+
+        col1.metric(
+            "Input Tokens",
+            formatar_numero(tokens_entrada)
+        )
+
+        col2.metric(
+            "Output Tokens",
+            formatar_numero(tokens_saida)
+        )
+
+        col3.metric(
+            "Média por consulta",
+            formatar_numero(
+                round(tokens_total / total_consultas)
+            )
+        )
+
+        if not all(
+            r.get("tokens_completos", False)
+            for r in registros
+        ):
+
+            st.warning(
+                "Algumas consultas possuem dados "
+                "incompletos de consumo de tokens."
+            )
+
+        st.bar_chart({
+            "Tokens de entrada": [
+                r.get("tokens_entrada", 0)
+                for r in registros
+            ],
+            "Tokens de saída": [
+                r.get("tokens_saida", 0)
+                for r in registros
+            ]
+        })
+
+        st.markdown("---")
+
+        # FUNCTION CALLING E RAG
+
+        st.markdown("### Function Calling e RAG")
+
+        col1, col2, col3 = st.columns(3)
+
+        col1.metric(
+            "Chamadas à API",
+            chamadas_api
+        )
+
+        col2.metric(
+            "Chamadas de ferramentas",
+            chamadas_ferramentas
+        )
+
+        col3.metric(
+            "Buscas complementares",
+            buscas_complementares
+        )
+
+        st.markdown("---")
+
+        # LATENCIA
+
+        st.markdown("### Tempo de resposta")
+
+        st.line_chart({
+            "Tempo em segundos": [
+                r.get("tempo_resposta", 0)
+                for r in registros
+            ]
+        })
+
+        st.markdown("---")
+
+        # ESTABILIDADE
+
+        st.markdown("### Estabilidade operacional")
+
+        col1, col2, col3 = st.columns(3)
+
+        col1.metric(
+            "Consultas com sucesso",
+            sucessos
+        )
+
+        col2.metric(
+            "Erros técnicos",
+            erros
+        )
+
+        col3.metric(
+            "Sem fundamentação",
+            sem_fundamentacao
+        )
+
+        st.caption(
+            "Sucesso operacional não representa "
+            "uma validação da precisão jurídica."
+        )
+
+        st.markdown("---")
+
+        # HISTORICO DETALHADO
+
+        st.markdown("### Histórico de consultas")
+
+        tabela = []
+
+        for indice, r in enumerate(
+            registros,
+            start=1
+        ):
+
+            tabela.append({
+                "Consulta": indice,
+                "Data e hora": r.get("data_hora"),
+                "Pergunta": r.get("pergunta"),
+                "Input Tokens": r.get("tokens_entrada", 0),
+                "Output Tokens": r.get("tokens_saida", 0),
+                "Total Tokens": r.get("tokens_total", 0),
+                "Tempo (s)": r.get("tempo_resposta", 0),
+                "API": r.get("chamadas_api", 0),
+                "Tools": r.get("chamadas_ferramentas", 0),
+                "Fontes consultadas": r.get(
+                    "fontes_consultadas", 0
+                ),
+                "Fontes citadas": r.get("fontes_citadas", 0),
+                "Memória": r.get("interacoes_memoria", 0),
+                "Status": r.get("status")
+            })
+
+        st.dataframe(
+            tabela,
+            use_container_width=True,
+            hide_index=True
+        )
+
+        st.markdown("---")
+
+        st.caption(
+            "Os indicadores são armazenados durante "
+            "a sessão atual do navegador."
+        )
+
+        if st.button(
+            "Limpar indicadores",
+            key="limpar_monitoramento"
+        ):
+
+            st.session_state["monitoramento"] = []
+
+            st.rerun()

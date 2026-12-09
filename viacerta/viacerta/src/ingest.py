@@ -1,57 +1,73 @@
+
 import json
 import chromadb
 from pathlib import Path
 from embeddings import TfidfEmbeddingFunction
 
-DB_PATH = Path(__file__).parent.parent / "chroma_db"
-DATA_PATH = Path(__file__).parent.parent / "data" / "ctb_amostra.json"
+BASE_DIR = Path(__file__).resolve().parent.parent
+
+DATA_PATH = BASE_DIR / "data" / "ctb_completo.json"
+DB_PATH = BASE_DIR / "chroma_db"
+
 COLLECTION_NAME = "regras_transito"
 
 
-def get_client():
-    return chromadb.PersistentClient(path=str(DB_PATH))
+def ingest():
 
+    with open(DATA_PATH, "r", encoding="utf-8") as arquivo:
+        artigos = json.load(arquivo)
 
-def get_collection(client, embedding_function):
-    # cria a coleção se não existir, ou reaproveita a existente
-    return client.get_or_create_collection(
-        name=COLLECTION_NAME, embedding_function=embedding_function
+    documentos = [
+        artigo["texto"] for artigo in artigos
+    ]
+
+    identificadores = [
+        str(i) for i in range(len(artigos))
+    ]
+
+    metadados = [
+        {
+            "documento": artigo["documento"],
+            "artigo": artigo["artigo"],
+            "tema": artigo["tema"],
+            "fonte": artigo["fonte"],
+            "data_extracao": artigo["data_extracao"]
+        }
+        for artigo in artigos
+    ]
+
+    embedder = TfidfEmbeddingFunction()
+    embedder.fit(documentos)
+
+    client = chromadb.PersistentClient(
+        path=str(DB_PATH)
     )
 
+    colecoes = client.list_collections()
 
-def ingest():
-    with open(DATA_PATH, encoding="utf-8") as f:
-        artigos = json.load(f)
+    nomes = [
+        c if isinstance(c, str) else c.name
+        for c in colecoes
+    ]
 
-    client = get_client()
-
-    # zera a coleção a cada ingestão, pra evitar duplicar ao rodar de novo
-    try:
+    if COLLECTION_NAME in nomes:
         client.delete_collection(COLLECTION_NAME)
-    except Exception:
-        pass
 
-    ids = []
-    documents = []
-    metadatas = []
+    collection = client.create_collection(
+        name=COLLECTION_NAME,
+        embedding_function=embedder
+    )
 
-    for i, item in enumerate(artigos):
-        ids.append(f"artigo_{i}")
-        documents.append(item["texto"])
-        metadatas.append({
-            "documento": item["documento"],
-            "artigo": item["artigo"],
-            "tema": item["tema"],
-        })
+    collection.add(
+        ids=identificadores,
+        documents=documentos,
+        metadatas=metadados
+    )
 
-    # treina o TF-IDF com TODOS os textos de uma vez (precisa ver o
-    # vocabulário inteiro antes de virar vetores)
-    embedder = TfidfEmbeddingFunction()
-    embedder.fit(documents)
-
-    collection = get_collection(client, embedder)
-    collection.add(ids=ids, documents=documents, metadatas=metadatas)
-    print(f"✅ {len(ids)} artigos indexados em {DB_PATH}")
+    print(
+        f"✅ {collection.count()} artigos "
+        f"indexados em {DB_PATH}"
+    )
 
 
 if __name__ == "__main__":

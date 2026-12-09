@@ -1,8 +1,35 @@
+
+# Ambientes virtuais
 venv/
 env/
+.venv/
+
+# Arquivos temporarios do Python
 __pycache__/
 *.pyc
+*.pyo
+
+# Banco de dados local
 chroma_db/
+
+# Credenciais e configuracoes sensiveis
 .env
-.vscode/
+.env.*
+!.env.example
 .streamlit/secrets.toml
+
+# Configuracoes de desenvolvimento
+.vscode/
+.idea/
+
+# Backups locais
+*_backup.py
+*_backup.json
+*_pre_*.py
+
+# Arquivos temporarios
+*.log
+*.tmp
+
+# HTML utilizado na extracao
+data/ctb_oficial.html

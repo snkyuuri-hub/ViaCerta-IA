@@ -1,5 +1,6 @@
+
+import re
 import chromadb
-from pathlib import Path
 from embeddings import TfidfEmbeddingFunction
 from ingest import DB_PATH, COLLECTION_NAME
 
@@ -7,58 +8,136 @@ from ingest import DB_PATH, COLLECTION_NAME
 def _get_collection():
     client = chromadb.PersistentClient(path=str(DB_PATH))
     embedder = TfidfEmbeddingFunction()
-    return client.get_collection(name=COLLECTION_NAME, embedding_function=embedder)
+
+    return client.get_collection(
+        name=COLLECTION_NAME,
+        embedding_function=embedder
+    )
 
 
-def buscar_regra(pergunta: str, n_resultados: int = 3) -> list[dict]:
-    """
-    Busca os trechos mais relevantes para uma pergunta em linguagem
-    natural. Retorna uma lista de trechos com seus metadados (fonte).
-    """
+def normalizar_artigo(numero_artigo: str) -> str:
+
+    texto = str(numero_artigo).strip().upper()
+
+    resultado = re.search(
+        r"(\d+)\s*[º°]?(?:\s*-\s*([A-Z]+)\b)?",
+        texto
+    )
+
+    if not resultado:
+        return texto
+
+    numero = resultado.group(1)
+    complemento = resultado.group(2)
+
+    if complemento:
+        return f"Art. {numero}-{complemento}"
+
+    return f"Art. {numero}"
+
+
+def buscar_regra(
+    pergunta: str,
+    n_resultados: int = 5
+) -> list[dict]:
+
     collection = _get_collection()
-    resultados = collection.query(query_texts=[pergunta], n_results=n_resultados)
+
+    quantidade = min(
+        n_resultados,
+        collection.count()
+    )
+
+    if quantidade <= 0:
+        return []
+
+    resultados = collection.query(
+        query_texts=[pergunta],
+        n_results=quantidade
+    )
 
     trechos = []
+
     for texto, meta, distancia in zip(
         resultados["documents"][0],
         resultados["metadatas"][0],
         resultados["distances"][0],
     ):
+
         trechos.append({
             "trecho": texto,
             "documento": meta["documento"],
             "artigo": meta["artigo"],
             "tema": meta["tema"],
-            # transforma distância (0 = idêntico, cresce sem limite) em um
-            # score de 0 a 1, sempre decrescente com a distância
-            "relevancia": round(1 / (1 + distancia), 3),
+            "fonte": meta.get(
+                "fonte",
+                "https://www.planalto.gov.br/ccivil_03/leis/l9503compilado.htm"
+            ),
+            "relevancia": round(
+                1 / (1 + distancia), 3
+            ),
         })
+
     return trechos
 
 
-def buscar_artigo(numero_artigo: str) -> dict | None:
-    """
-    Busca direta por número/identificador de artigo (ex: "Art. 183, VIII").
-    Retorna o trecho exato se encontrado, senão None.
-    """
+def buscar_artigo(
+    numero_artigo: str
+) -> dict | None:
+
     collection = _get_collection()
-    resultados = collection.get(where={"artigo": numero_artigo})
+
+    artigo_normalizado = normalizar_artigo(
+        numero_artigo
+    )
+
+    resultados = collection.get(
+        where={"artigo": artigo_normalizado}
+    )
 
     if not resultados["ids"]:
         return None
 
+    meta = resultados["metadatas"][0]
+
     return {
         "trecho": resultados["documents"][0],
-        "documento": resultados["metadatas"][0]["documento"],
-        "artigo": resultados["metadatas"][0]["artigo"],
-        "tema": resultados["metadatas"][0]["tema"],
+        "documento": meta["documento"],
+        "artigo": meta["artigo"],
+        "tema": meta["tema"],
+        "fonte": meta.get(
+            "fonte",
+            "https://www.planalto.gov.br/ccivil_03/leis/l9503compilado.htm"
+        ),
     }
 
 
 if __name__ == "__main__":
-    # teste rápido com a pergunta de exemplo do projeto
-    pergunta = "Posso estacionar perto de uma esquina?"
+
+    pergunta = (
+        "É obrigatório usar cinto de segurança "
+        "no banco traseiro?"
+    )
+
     print(f"Pergunta: {pergunta}\n")
+
     for r in buscar_regra(pergunta):
-        print(f"[{r['relevancia']}] {r['artigo']} — {r['tema']}")
-        print(f"  {r['trecho']}\n")
+
+        print(
+            f"[{r['relevancia']}] "
+            f"{r['artigo']} - {r['tema']}"
+        )
+
+    print("\nTESTE DE BUSCA DIRETA:\n")
+
+    for artigo in ["65", "Art. 167", "Art. 167 do CTB"]:
+
+        resultado = buscar_artigo(artigo)
+
+        if resultado:
+            print(
+                f"{artigo}: encontrado - "
+                f"{resultado['artigo']}"
+            )
+        else:
+            print(f"{artigo}: nao encontrado")
