@@ -6,6 +6,9 @@ import time
 from datetime import datetime
 from openai import OpenAI
 from retrieval import buscar_regra, buscar_artigo
+from guardrails import validar_entrada
+from guardrails_saida import validar_saida, extrair_ressalvas
+from prompts import FEW_SHOT_EXAMPLES
 
 MODEL = "gemini-3.5-flash-lite"
 
@@ -355,6 +358,8 @@ def _processar_pergunta(
 
     client = OpenAI(
         api_key=api_key,
+        timeout=30.0,
+        max_retries=0,
         base_url=(
             "https://generativelanguage.googleapis.com/"
             "v1beta/openai/"
@@ -370,7 +375,7 @@ def _processar_pergunta(
     mensagens = [
         {
             "role": "system",
-            "content": SYSTEM_PROMPT
+            "content": SYSTEM_PROMPT + FEW_SHOT_EXAMPLES
         }
     ]
 
@@ -385,6 +390,7 @@ def _processar_pergunta(
 
         metricas["chamadas_api"] += 1
 
+        inicio_api = time.perf_counter()
         resposta = client.chat.completions.create(
             model=MODEL,
             messages=mensagens,
@@ -393,6 +399,10 @@ def _processar_pergunta(
                 "required" if tentativa == 0 else "auto"
             )
         )
+
+        duracao_api = round(time.perf_counter() - inicio_api, 3)
+        metricas.setdefault("latencias_api", []).append(duracao_api)
+        print(f"[DESEMPENHO] API {tentativa + 1}: {duracao_api}s", flush=True)
 
         registrar_consumo(resposta, metricas)
 
@@ -566,6 +576,12 @@ def perguntar(pergunta_usuario: str, historico=None) -> dict:
 
     metricas = iniciar_monitoramento()
 
+    validacao = validar_entrada(pergunta_usuario)
+
+    if not validacao.permitido:
+        metricas.update(status='bloqueado', categoria_guardrail=validacao.categoria, tokens_completos=True, tempo_resposta=round(time.perf_counter()-inicio, 3))
+        return dict(erro=validacao.mensagem, bloqueado=True, categoria_guardrail=validacao.categoria, monitoramento=metricas)
+
     try:
 
         resultado = _processar_pergunta(
@@ -588,7 +604,20 @@ def perguntar(pergunta_usuario: str, historico=None) -> dict:
         3
     )
 
-    if resultado.get("erro"):
+    validacao_saida = validar_saida(resultado)
+    metricas["guardrail_saida"] = validacao_saida.categoria
+    metricas["alertas_guardrail"] = len(validacao_saida.alertas)
+
+    if not validacao_saida.permitido:
+        resultado = dict(erro=validacao_saida.mensagem, bloqueado=True, categoria_guardrail=validacao_saida.categoria)
+    elif validacao_saida.alertas:
+        resultado["ressalvas_legais"] = extrair_ressalvas(resultado.get("fontes", []))
+        resultado["alertas_guardrail"] = validacao_saida.alertas
+
+    if resultado.get("bloqueado"):
+        metricas["status"] = "bloqueado_saida"
+
+    elif resultado.get("erro"):
 
         metricas["status"] = "erro"
 

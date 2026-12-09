@@ -97,7 +97,10 @@ def exibir_resposta(resultado):
 
     if resultado.get("erro"):
 
-        st.error(resultado["erro"])
+        if "APITimeoutError" in resultado["erro"]:
+            st.warning("O assistente demorou mais que o esperado. Tente enviar sua pergunta novamente.")
+        else:
+            st.error(resultado["erro"])
 
         if resultado.get("resposta_bruta"):
             st.code(resultado["resposta_bruta"])
@@ -126,6 +129,14 @@ def exibir_resposta(resultado):
     st.write(
         resultado.get("explicacao", "")
     )
+
+    ressalvas = resultado.get("ressalvas_legais") or []
+    if ressalvas:
+        st.warning("A legislação pode prever exceções para esta situação.")
+        with st.expander("Consultar ressalvas legislativas"):
+            for ressalva in ressalvas:
+                st.write(ressalva.get("artigo", ""))
+                st.write(ressalva.get("trecho", ""))
 
     fontes = resultado.get("fontes") or []
 
@@ -222,57 +233,10 @@ with st.sidebar:
 
     st.markdown("---")
 
-    st.markdown("### Base de conhecimento")
+    st.caption("Seu assistente de trânsito")
 
-    st.metric(
-        "Registros legislativos indexados",
-        391
-    )
-
-    st.caption(
-        "Código de Trânsito Brasileiro — "
-        "Lei nº 9.503/1997"
-    )
-
-    st.markdown("---")
-
-    st.markdown("### Como funciona")
-
-    st.markdown(
-        "1. Interpretação da pergunta\n"
-        "2. Recuperação de artigos relevantes\n"
-        "3. Consultas complementares\n"
-        "4. Validação das referências\n"
-        "5. Geração da resposta fundamentada"
-    )
-
-    st.markdown("---")
-
-    st.markdown("### Memória contextual")
-
-    st.success("Memória ativa")
-
-    st.caption(
-        "Capacidade: últimas 5 interações da conversa."
-    )
-
-    st.markdown("---")
-
-    st.markdown("### Tecnologias")
-
-    st.markdown(
-        "- Google Gemini 3.5 Flash Lite\n"
-        "- Python\n"
-        "- Streamlit\n"
-        "- ChromaDB\n"
-        "- TF-IDF\n"
-        "- RAG\n"
-        "- Function Calling\n"
-        "- Short-Term Memory\n"
-        "- AI Observability"
-    )
-
-    st.markdown("---")
+    pagina = st.radio("Navegação", ["Tirar dúvidas", "Questões de estudo", "Monitoramento", "Sobre o projeto"], label_visibility="collapsed")
+    st.divider()
 
     st.link_button(
         "Consultar CTB oficial",
@@ -280,7 +244,7 @@ with st.sidebar:
     )
 
     if st.button(
-        "Limpar histórico",
+        "+ Nova conversa",
         use_container_width=True
     ):
 
@@ -296,16 +260,12 @@ with st.sidebar:
 
 # ABAS PRINCIPAIS
 
-aba_duvida, aba_questao, aba_monitoramento = st.tabs([
-    "💬 Tirar dúvida",
-    "📝 Questão de estudo",
-    "📊 Monitoramento"
-])
+
 
 
 # ABA DE PERGUNTAS
 
-with aba_duvida:
+if pagina == "Tirar dúvidas":
 
     for pergunta_hist, resultado_hist in (
         st.session_state["historico"]
@@ -324,7 +284,9 @@ with aba_duvida:
 
     if not st.session_state["historico"]:
 
-        st.caption("Experimente perguntar:")
+        st.subheader("Vamos estudar trânsito?")
+        st.write("Aprenda sobre as regras de trânsito e prepare-se para a prova da CNH.")
+        st.caption("Sugestões para começar")
 
         exemplos = [
             "É obrigatório usar cinto de segurança?",
@@ -410,7 +372,7 @@ with aba_duvida:
 
 # ABA DE QUESTOES
 
-with aba_questao:
+if pagina == "Questões de estudo":
 
     col1, col2, col3 = st.columns(3)
 
@@ -563,7 +525,7 @@ with aba_questao:
 
 # ABA DE MONITORAMENTO
 
-with aba_monitoramento:
+if pagina == "Monitoramento":
 
     st.subheader("Monitoramento da inteligência artificial")
 
@@ -637,9 +599,8 @@ with aba_monitoramento:
             for r in registros
         )
 
-        taxa_sucesso = (
-            sucessos / total_consultas * 100
-        )
+        bloqueios = sum(r.get("status") in ("bloqueado", "bloqueado_saida") for r in registros)
+        taxa_sucesso = ((sucessos + bloqueios) / total_consultas * 100)
 
         # INDICADORES PRINCIPAIS
 
@@ -753,6 +714,14 @@ with aba_monitoramento:
 
         # ESTABILIDADE
 
+        st.markdown("### Segurança e Guardrails")
+        g1, g2, g3 = st.columns(3)
+        g1.metric("Entradas bloqueadas", sum(r.get("status")=="bloqueado" for r in registros))
+        g2.metric("Saídas bloqueadas", sum(r.get("status")=="bloqueado_saida" for r in registros))
+        g3.metric("Alertas legislativos", sum(r.get("alertas_guardrail", 0) or 0 for r in registros))
+        st.caption("Indicadores de proteção e validação das respostas da IA.")
+        st.divider()
+
         st.markdown("### Estabilidade operacional")
 
         col1, col2, col3 = st.columns(3)
@@ -829,3 +798,13 @@ with aba_monitoramento:
             st.session_state["monitoramento"] = []
 
             st.rerun()
+
+
+if pagina == "Sobre o projeto":
+    st.subheader("Sobre o ViaCerta IA")
+    st.write("Assistente inteligente de educação e legislação de trânsito.")
+    st.metric("Registros legislativos indexados", 391)
+    with st.expander("Tecnologias e arquitetura"):
+        st.write("Gemini, Python, Streamlit, ChromaDB, TF-IDF, RAG, Function Calling e Few-shot Prompting.")
+    with st.expander("Segurança e monitoramento"):
+        st.write("Guardrails, memória conversacional e observabilidade.")
